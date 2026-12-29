@@ -14,6 +14,13 @@ export default class GameScene extends Phaser.Scene {
     super('GameScene');
   }
 
+  // Carga el nuevo sprite antes de que Phaser cree la escena.
+  // Archivo requerido: public/assets/shipPlayer.png.
+  // El resto de sprites de enemigos se incorporaran en B3.
+  preload() {
+    this.load.image('shipPlayer', 'assets/shipPlayer.png');
+  }
+
   // -------------------------------------------------------------------
   // create(): se ejecuta una vez al empezar (y en cada reinicio)
   // -------------------------------------------------------------------
@@ -123,9 +130,12 @@ export default class GameScene extends Phaser.Scene {
   // NAVE DEL JUGADOR
   // -------------------------------------------------------------------
   createPlayer() {
-    this.player = this.physics.add.image(GAME_WIDTH / 2, GAME_HEIGHT - 180, 'ship');
+    // Imagen nueva: solo cambia el aspecto de la nave, no sus controles.
+    this.player = this.physics.add.image(GAME_WIDTH / 2, GAME_HEIGHT - 180, 'shipPlayer');
+    // Ajuste visual inicial; conservamos las mismas reglas de movimiento.
+    this.player.setDisplaySize(100, 105);
     this.player.setCollideWorldBounds(true);     // No puede salir de la pantalla
-    this.player.body.setSize(36, 48);            // Caja de colisión algo menor que el dibujo (más justo)
+    this.player.body.setSize(this.player.width * 0.42, this.player.height * 0.55);            // Caja de colisión algo menor que el dibujo (más justo)
     this.player.setDepth(10);
   }
 
