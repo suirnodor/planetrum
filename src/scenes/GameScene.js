@@ -7,7 +7,7 @@
 // Los números de equilibrio están en config/gameConfig.js.
 // =====================================================================
 import Phaser from 'phaser';
-import { GAME_WIDTH, GAME_HEIGHT, GAME_VERSION, PLAYER, ENEMY, POOLS } from '../config/gameConfig.js';
+import { GAME_WIDTH, GAME_HEIGHT, GAME_VERSION, PLAYER, ENEMY, POOLS, ENEMY_TYPES } from '../config/gameConfig.js';
 
 export default class GameScene extends Phaser.Scene {
   constructor() {
@@ -18,6 +18,9 @@ export default class GameScene extends Phaser.Scene {
   preload() {
     this.load.image('shipPlayer', 'assets/shipPlayer.png');
     this.load.image('shipCaza', 'assets/shipCaza.png');
+    // Nuevas naves enemigas. Los PNG ya estan en public/assets.
+    this.load.image('shipWave', 'assets/shipWave.png');
+    this.load.image('shipHeavy', 'assets/shipHeavy.png');
   }
 
   // -------------------------------------------------------------------
@@ -290,19 +293,27 @@ export default class GameScene extends Phaser.Scene {
     b.body.setVelocity(0, -PLAYER.bulletSpeed);
   }
 
+  // Genera enemigos de tres tipos usando el pool existente.
+  // Las probabilidades son provisionales y se equilibraran en Mercurio.
   spawnEnemy() {
     if (this.isGameOver) return;
-    const x = Phaser.Math.Between(40, GAME_WIDTH - 40);
-    const e = this.enemies.get(x, -40);
+    const x = Phaser.Math.Between(65, GAME_WIDTH - 65);
+    const roll = Math.random();
+    const kind = roll < 0.50 ? 'caza' : roll < 0.85 ? 'wave' : 'heavy';
+    const spec = ENEMY_TYPES[kind];
+    const e = this.enemies.get(x, -60);
     if (!e) return;
-    e.enableBody(true, x, -40, true, true);
-    e.setTexture('shipCaza');
-    e.setDisplaySize(68, 76);
-    e.body.setSize(e.width * 0.62, e.height * 0.62);
+    // Al reutilizar un enemigo hay que restablecer TODAS sus propiedades.
+    e.enableBody(true, x, -60, true, true);
+    e.setTexture(spec.texture);
+    e.setDisplaySize(spec.width, spec.height);
+    e.body.setSize(e.width * 0.60, e.height * 0.60);
     e.clearTint();
-    e.setData('hp', ENEMY.hp);
+    e.setData('kind', kind);
+    e.setData('hp', spec.hp);
+    e.setData('bornAt', this.time.now);
     e.setData('nextFire', this.time.now + Phaser.Math.Between(ENEMY.fireEveryMinMs, ENEMY.fireEveryMaxMs));
-    e.body.setVelocity(0, Phaser.Math.Between(ENEMY.speedMin, ENEMY.speedMax));
+    e.body.setVelocity(0, spec.speed);
   }
 
   // Aparece una recarga de escudo que cae por la pantalla.
@@ -364,7 +375,7 @@ export default class GameScene extends Phaser.Scene {
     this.explosionEmitter.explode(18, enemy.x, enemy.y);
     this.cameras.main.shake(80, 0.004);
     enemy.disableBody(true, true);
-    this.score += ENEMY.score;
+    this.score += ENEMY_TYPES[enemy.getData('kind')].score;
     this.updateHud();
   }
 
@@ -486,6 +497,11 @@ export default class GameScene extends Phaser.Scene {
 
   updateEnemies(time) {
     this.enemies.children.each((e) => {
+      // Solo el ondulante cambia de direccion horizontal periodicamente.
+      if (e.active && e.getData('kind') === 'wave') {
+        const vx = Math.cos((time - e.getData('bornAt')) / 360) * 170;
+        e.body.setVelocityX(e.x < 45 ? Math.abs(vx) : e.x > GAME_WIDTH - 45 ? -Math.abs(vx) : vx);
+      }
       if (e.active && time > e.getData('nextFire') && e.y > 0 && e.y < GAME_HEIGHT * 0.7) {
         this.fireEnemyBullet(e);
         e.setData('nextFire', time + Phaser.Math.Between(ENEMY.fireEveryMinMs, ENEMY.fireEveryMaxMs));

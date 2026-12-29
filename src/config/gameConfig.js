@@ -10,7 +10,7 @@ export const GAME_WIDTH = 720;
 export const GAME_HEIGHT = 1280;
 
 // Versión visible en pantalla (debe coincidir con el commit de Git).
-export const GAME_VERSION = 'v0.2-B2';
+export const GAME_VERSION = 'v0.2-B3';
 
 // --- Nave del jugador ---
 export const PLAYER = {
@@ -45,4 +45,11 @@ export const POOLS = {
   enemies: 20,
   enemyBullets: 60,
   shieldPowerups: 3
+};
+
+// B3: equilibrio separado de la logica. Cada impacto resta 1 de hp.
+export const ENEMY_TYPES = {
+  caza: { texture: 'shipCaza', hp: 1, score: 100, speed: 270, width: 68, height: 76 },
+  wave: { texture: 'shipWave', hp: 2, score: 200, speed: 200, width: 84, height: 78 },
+  heavy: { texture: 'shipHeavy', hp: 5, score: 500, speed: 130, width: 110, height: 105 }
 };
