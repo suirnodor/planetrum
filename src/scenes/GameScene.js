@@ -19,6 +19,8 @@ export default class GameScene extends Phaser.Scene {
   // El resto de sprites de enemigos se incorporaran en B3.
   preload() {
     this.load.image('shipPlayer', 'assets/shipPlayer.png');
+    // B1: imagen del caza enemigo. Su comportamiento sigue siendo el de v0.2-A.
+    this.load.image('shipCaza', 'assets/shipCaza.png');
   }
 
   // -------------------------------------------------------------------
@@ -67,10 +69,16 @@ export default class GameScene extends Phaser.Scene {
     g.generateTexture('ship', 64, 72);
     g.clear();
 
-    // Bala del jugador: barra amarilla
+    // Bala del jugador: ancho aumentado de 6 a 12 px para mejorar
+    // la punteria en movil. El cuerpo de colision usa el mismo ancho.
+    // Mantiene la velocidad, cadencia y dano anteriores.
+    g.fillStyle(0xffa800, 0.75);
+    g.fillRect(0, 0, 12, 26);
     g.fillStyle(0xfff36b, 1);
-    g.fillRect(0, 0, 6, 22);
-    g.generateTexture('bullet', 6, 22);
+    g.fillRect(2, 1, 8, 24);
+    g.fillStyle(0xffffff, 0.85);
+    g.fillRect(4, 3, 4, 19);
+    g.generateTexture('bullet', 12, 26);
     g.clear();
 
     // Enemigo: rombo naranja con borde
@@ -162,7 +170,8 @@ export default class GameScene extends Phaser.Scene {
 
   createPools() {
     this.playerBullets = this.physics.add.group({ defaultKey: 'bullet', maxSize: POOLS.playerBullets });
-    this.enemies = this.physics.add.group({ defaultKey: 'enemy', maxSize: POOLS.enemies });
+    // El grupo reutiliza objetos, pero ahora su textura predeterminada es el caza naranja.
+    this.enemies = this.physics.add.group({ defaultKey: 'shipCaza', maxSize: POOLS.enemies });
     this.enemyBullets = this.physics.add.group({ defaultKey: 'enemyBullet', maxSize: POOLS.enemyBullets });
     this.shieldPowerups = this.physics.add.group({ defaultKey: 'shieldPowerup', maxSize: POOLS.shieldPowerups });
   }
@@ -274,6 +283,12 @@ export default class GameScene extends Phaser.Scene {
     const e = this.enemies.get(x, -40);
     if (!e) return;
     e.enableBody(true, x, -40, true, true);
+    // Cada enemigo reciclado conserva el mismo aspecto y tamano.
+    // No cambiamos sus puntos de vida, disparos ni velocidad en B1.
+    e.setTexture('shipCaza');
+    e.setDisplaySize(68, 76);
+    // Ajuste de colision proporcional a la nueva imagen.
+    e.body.setSize(e.width * 0.62, e.height * 0.62);
     e.clearTint();
     e.setData('hp', ENEMY.hp);
     e.setData('nextFire', this.time.now + Phaser.Math.Between(ENEMY.fireEveryMinMs, ENEMY.fireEveryMaxMs));
