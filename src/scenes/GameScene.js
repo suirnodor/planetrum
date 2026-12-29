@@ -21,6 +21,8 @@ export default class GameScene extends Phaser.Scene {
     // Nuevas naves enemigas. Los PNG ya estan en public/assets.
     this.load.image('shipWave', 'assets/shipWave.png');
     this.load.image('shipHeavy', 'assets/shipHeavy.png');
+    // B5: fondo original de Mercurio. Se carga desde public/assets.
+    this.load.image('mercuryBackground', 'assets/mercuryBackground.png');
   }
 
   // -------------------------------------------------------------------
@@ -128,8 +130,32 @@ export default class GameScene extends Phaser.Scene {
   // FONDO: dos capas que bajan a distinta velocidad (efecto profundidad)
   // -------------------------------------------------------------------
   createBackground() {
-    this.bgFar = this.add.tileSprite(0, 0, GAME_WIDTH, GAME_HEIGHT, 'starsFar').setOrigin(0);
-    this.bgNear = this.add.tileSprite(0, 0, GAME_WIDTH, GAME_HEIGHT, 'starsNear').setOrigin(0);
+    // El planeta es una imagen decorativa fija, no un obstaculo.
+    // El fondo queda detras de todas las balas, naves y efectos.
+    // B5: movimiento lento del escenario, sin repetir ni perder el planeta.
+    // La imagen se extiende mas alla de los bordes para que no aparezcan huecos.
+    // Es una prueba visual; la futura fase de niveles sincronizara la parada
+    // con la ultima oleada o el jefe, sin depender de la posicion del fondo.
+    const mercuryStartY = GAME_HEIGHT / 2 - 120;
+    this.mercuryBackground = this.add.image(GAME_WIDTH / 2, mercuryStartY, 'mercuryBackground');
+    this.mercuryBackground.setDisplaySize(GAME_WIDTH, GAME_HEIGHT + 240).setDepth(-20);
+    this.tweens.add({
+      targets: this.mercuryBackground,
+      y: mercuryStartY + 180, // 180 pixeles de avance y despues se detiene
+      duration: 150000,       // 2 min 30 s, sin bucle ni repeticion
+      ease: 'Linear'
+    });
+
+    // Dos capas de estrellas independientes aportan movimiento y profundidad.
+    // Opacidad reducida para que los proyectiles rosas se distingan bien.
+    this.bgFar = this.add.tileSprite(0, 0, GAME_WIDTH, GAME_HEIGHT, 'starsFar')
+      .setOrigin(0).setAlpha(0.35).setDepth(-15);
+    this.bgNear = this.add.tileSprite(0, 0, GAME_WIDTH, GAME_HEIGHT, 'starsNear')
+      .setOrigin(0).setAlpha(0.50).setDepth(-10);
+
+    // Bordes visibles de la zona jugable. No cambian las colisiones.
+    this.add.rectangle(3, GAME_HEIGHT / 2, 6, GAME_HEIGHT, 0x39cce8, 0.75).setDepth(5);
+    this.add.rectangle(GAME_WIDTH - 3, GAME_HEIGHT / 2, 6, GAME_HEIGHT, 0x39cce8, 0.75).setDepth(5);
   }
 
   // -------------------------------------------------------------------
