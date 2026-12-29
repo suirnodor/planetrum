@@ -24,11 +24,12 @@ export default class GameScene extends Phaser.Scene {
     this.shield = PLAYER.shieldMax;
     this.isGameOver = false;
     this.invulnerableUntil = 0;   // Momento (ms) hasta el que la nave no recibe daño
-    this.lastHitTime = 0;         // Último impacto recibido (para recargar escudo)
+    this.isRespawning = false;    // Evita disparar o mover durante la explosion
 
     this.createTextures();
     this.createBackground();
     this.createPlayer();
+    this.createShieldField();
     this.createPools();
     this.createEffects();
     this.createInput();
@@ -86,6 +87,12 @@ export default class GameScene extends Phaser.Scene {
     g.fillCircle(4, 4, 4);
     g.generateTexture('particle', 8, 8);
     g.clear();
+    // Power-up verde: simbolo circular con cruz de energia.
+    g.fillStyle(0x064b32, 1); g.fillCircle(20, 20, 19);
+    g.lineStyle(4, 0x54ff9b, 1); g.strokeCircle(20, 20, 17);
+    g.fillStyle(0xcaffdc, 1); g.fillRect(17, 8, 6, 24); g.fillRect(8, 17, 24, 6);
+    g.generateTexture('shieldPowerup', 40, 40);
+    g.clear();
 
     // Dos capas de estrellas para el parallax (lejanas y cercanas)
     this.makeStarTexture(g, 'starsFar', 90, 1, 0.5);
@@ -125,10 +132,29 @@ export default class GameScene extends Phaser.Scene {
   // -------------------------------------------------------------------
   // POOLS: grupos de objetos reutilizables
   // -------------------------------------------------------------------
+  // El escudo es una capa visual independiente que sigue la nave.
+  // El color se actualiza con cada impacto o recogida de energia.
+  createShieldField() {
+    this.shieldField = this.add.graphics().setDepth(11);
+    this.updateShieldField();
+  }
+
+  updateShieldField() {
+    if (!this.shieldField) return;
+    this.shieldField.clear();
+    if (this.shield <= 0 || this.isRespawning || this.isGameOver) return;
+    const color = this.shield === 3 ? 0x36dfff : this.shield === 2 ? 0xffd54f : 0xff435c;
+    this.shieldField.lineStyle(this.shield === 1 ? 6 : 4, color, 0.85);
+    this.shieldField.strokeEllipse(this.player.x, this.player.y, 94, 102);
+    this.shieldField.lineStyle(9, color, 0.14);
+    this.shieldField.strokeEllipse(this.player.x, this.player.y, 101, 109);
+  }
+
   createPools() {
     this.playerBullets = this.physics.add.group({ defaultKey: 'bullet', maxSize: POOLS.playerBullets });
     this.enemies = this.physics.add.group({ defaultKey: 'enemy', maxSize: POOLS.enemies });
     this.enemyBullets = this.physics.add.group({ defaultKey: 'enemyBullet', maxSize: POOLS.enemyBullets });
+    this.shieldPowerups = this.physics.add.group({ defaultKey: 'shieldPowerup', maxSize: POOLS.shieldPowerups });
   }
 
   // -------------------------------------------------------------------
@@ -167,7 +193,7 @@ export default class GameScene extends Phaser.Scene {
     });
 
     this.input.on('pointermove', (pointer) => {
-      if (!this.dragStart || !pointer.isDown || this.isGameOver) return;
+      if (!this.dragStart || !pointer.isDown || this.isGameOver || this.isRespawning) return;
       // Nueva posición = posición inicial de la nave + lo que se ha movido el dedo
       const x = this.dragStart.sx + (pointer.x - this.dragStart.px) * PLAYER.dragFactor;
       const y = this.dragStart.sy + (pointer.y - this.dragStart.py) * PLAYER.dragFactor;
@@ -212,6 +238,7 @@ export default class GameScene extends Phaser.Scene {
     this.physics.add.overlap(this.playerBullets, this.enemies, this.onBulletHitsEnemy, null, this);
     this.physics.add.overlap(this.player, this.enemies, this.onPlayerHitByEnemy, null, this);
     this.physics.add.overlap(this.player, this.enemyBullets, this.onPlayerHitByBullet, null, this);
+    this.physics.add.overlap(this.player, this.shieldPowerups, this.onShieldPowerup, null, this);
   }
 
   // -------------------------------------------------------------------
@@ -220,10 +247,11 @@ export default class GameScene extends Phaser.Scene {
   createTimers() {
     this.time.addEvent({ delay: PLAYER.fireRateMs, loop: true, callback: this.firePlayerBullet, callbackScope: this });
     this.time.addEvent({ delay: ENEMY.spawnEveryMs, loop: true, callback: this.spawnEnemy, callbackScope: this });
+    this.time.addEvent({ delay: PLAYER.powerupEveryMs, loop: true, callback: this.spawnShieldPowerup, callbackScope: this });
   }
 
   firePlayerBullet() {
-    if (this.isGameOver) return;
+    if (this.isGameOver || this.isRespawning) return;
     const b = this.playerBullets.get(this.player.x, this.player.y - 40);
     if (!b) return;                                  // Pool lleno: se omite un disparo
     b.enableBody(true, this.player.x, this.player.y - 40, true, true);
@@ -240,6 +268,38 @@ export default class GameScene extends Phaser.Scene {
     e.setData('hp', ENEMY.hp);
     e.setData('nextFire', this.time.now + Phaser.Math.Between(ENEMY.fireEveryMinMs, ENEMY.fireEveryMaxMs));
     e.body.setVelocity(0, Phaser.Math.Between(ENEMY.speedMin, ENEMY.speedMax));
+  }
+
+  // Aparece una recarga de escudo que cae por la pantalla.
+  spawnShieldPowerup() {
+    if (this.isGameOver) return;
+    const x = Phaser.Math.Between(50, GAME_WIDTH - 50);
+    const item = this.shieldPowerups.get(x, -30);
+    if (!item) return;
+    item.enableBody(true, x, -30, true, true);
+    item.body.setVelocity(0, 145);
+  }
+
+  // Recogerlo restaura exactamente un punto, nunca mas del maximo.
+  onShieldPowerup(player, item) {
+    if (this.isRespawning || this.isGameOver) return;
+    item.disableBody(true, true);
+    if (this.shield < PLAYER.shieldMax) {
+      this.shield += 1;
+      this.updateHud();
+      this.updateShieldField();
+      this.showPickupText('+1 ESCUT');
+    } else {
+      this.showPickupText('ESCUT COMPLET');
+    }
+  }
+
+  showPickupText(message) {
+    const label = this.add.text(this.player.x, this.player.y - 70, message,
+      { fontFamily: 'Arial', fontSize: '25px', color: '#9bffc4', fontStyle: 'bold' })
+      .setOrigin(0.5).setDepth(32);
+    this.tweens.add({ targets: label, y: label.y - 55, alpha: 0,
+      duration: 750, onComplete: () => label.destroy() });
   }
 
   // El enemigo dispara apuntando a la posición actual de la nave
@@ -274,51 +334,68 @@ export default class GameScene extends Phaser.Scene {
   }
 
   onPlayerHitByEnemy(player, enemy) {
-    if (this.time.now < this.invulnerableUntil) return;
+    if (this.isRespawning || this.time.now < this.invulnerableUntil) return;
     this.explosionEmitter.explode(18, enemy.x, enemy.y);
     enemy.disableBody(true, true);
     this.damagePlayer();
   }
 
   onPlayerHitByBullet(player, bullet) {
-    if (this.time.now < this.invulnerableUntil) return;
+    if (this.isRespawning || this.time.now < this.invulnerableUntil) return;
     bullet.disableBody(true, true);
     this.damagePlayer();
   }
 
-  // Regla (GDD 2.4): cada impacto resta 1 punto de escudo.
-  // Con el escudo a 0 se pierde 1 vida y el escudo se recarga entero.
+  // Cada golpe quita un punto. La energia NO se regenera con el tiempo.
   damagePlayer() {
-    if (this.isGameOver) return;
-    this.shield -= 1;
-    this.lastHitTime = this.time.now;
+    if (this.isGameOver || this.isRespawning) return;
+    this.shield = Math.max(0, this.shield - 1);
     this.cameras.main.shake(150, 0.01);
-    this.cameras.main.flash(120, 255, 60, 60);       // Destello rojizo
-
-    if (this.shield <= 0) {
-      this.lives -= 1;
-      this.explosionEmitter.explode(30, this.player.x, this.player.y);
-      if (this.lives <= 0) {
-        this.shield = 0;
-        this.updateHud();
-        this.gameOver();
-        return;
-      }
-      this.shield = PLAYER.shieldMax;
-    }
+    this.cameras.main.flash(120, 255, 60, 60);
     this.updateHud();
-    this.startInvulnerability();
+    this.updateShieldField();
+    if (this.shield === 0) {
+      this.loseLife();
+    } else {
+      this.startInvulnerability(PLAYER.invulnerableMs);
+    }
   }
 
-  // Parpadeo de la nave durante la invulnerabilidad
-  startInvulnerability() {
-    this.invulnerableUntil = this.time.now + PLAYER.invulnerableMs;
+  // Explosion, desaparicion temporal y reaparicion en posicion segura.
+  loseLife() {
+    this.lives -= 1;
+    this.updateHud();
+    this.isRespawning = true;
+    this.dragStart = null;
+    this.player.setVelocity(0, 0);
+    this.explosionEmitter.explode(35, this.player.x, this.player.y);
+    this.player.disableBody(true, true);
+    this.updateShieldField();
+    if (this.lives <= 0) {
+      this.gameOver();
+      return;
+    }
+    this.time.delayedCall(PLAYER.respawnMs, () => {
+      if (this.isGameOver) return;
+      this.shield = PLAYER.shieldMax;
+      this.player.enableBody(true, GAME_WIDTH / 2, GAME_HEIGHT - 180, true, true);
+      this.player.setVelocity(0, 0);
+      this.player.setAlpha(1);
+      this.isRespawning = false;
+      this.updateHud();
+      this.updateShieldField();
+      this.startInvulnerability(PLAYER.respawnInvulnerableMs);
+    });
+  }
+
+  // Durante el parpadeo no puede recibir impactos.
+  startInvulnerability(durationMs) {
+    this.invulnerableUntil = this.time.now + durationMs;
+    this.tweens.killTweensOf(this.player);
+    this.player.setAlpha(1);
     this.tweens.add({
-      targets: this.player,
-      alpha: 0.25,
-      duration: 100,
-      yoyo: true,
-      repeat: Math.floor(PLAYER.invulnerableMs / 200) - 1,
+      targets: this.player, alpha: 0.12, duration: 110, yoyo: true,
+      repeat: Math.max(0, Math.ceil(durationMs / 220) - 1),
       onComplete: () => this.player.setAlpha(1)
     });
   }
@@ -346,8 +423,8 @@ export default class GameScene extends Phaser.Scene {
 
     if (this.isGameOver) return;
 
-    this.handleKeyboard();
-    this.regenerateShield(time);
+    if (!this.isRespawning) this.handleKeyboard();
+    this.updateShieldField();
     this.updateEnemies(time);
     this.recycleOffscreen();
   }
@@ -366,14 +443,6 @@ export default class GameScene extends Phaser.Scene {
     this.player.body.setVelocity((vx / len) * PLAYER.speed, (vy / len) * PLAYER.speed);
   }
 
-  regenerateShield(time) {
-    if (this.shield < PLAYER.shieldMax && time - this.lastHitTime > PLAYER.shieldRegenMs) {
-      this.shield += 1;
-      this.lastHitTime = time;                       // Cuenta de nuevo para el siguiente punto
-      this.updateHud();
-    }
-  }
-
   updateEnemies(time) {
     this.enemies.children.each((e) => {
       if (e.active && time > e.getData('nextFire') && e.y > 0 && e.y < GAME_HEIGHT * 0.7) {
@@ -390,5 +459,6 @@ export default class GameScene extends Phaser.Scene {
     this.playerBullets.children.each((b) => { if (b.active && out(b)) b.disableBody(true, true); });
     this.enemies.children.each((e) => { if (e.active && e.y > GAME_HEIGHT + m) e.disableBody(true, true); });
     this.enemyBullets.children.each((b) => { if (b.active && out(b)) b.disableBody(true, true); });
+    this.shieldPowerups.children.each((item) => { if (item.active && out(item)) item.disableBody(true, true); });
   }
 }
