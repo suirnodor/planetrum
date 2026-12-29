@@ -10,7 +10,7 @@ export const GAME_WIDTH = 720;
 export const GAME_HEIGHT = 1280;
 
 // Versión visible en pantalla (debe coincidir con el commit de Git).
-export const GAME_VERSION = 'v0.2-B3';
+export const GAME_VERSION = 'v0.2-B4';
 
 // --- Nave del jugador ---
 export const PLAYER = {

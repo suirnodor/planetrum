@@ -164,12 +164,22 @@ export default class GameScene extends Phaser.Scene {
     // Pelicula translucida dentro del campo: el jugador percibe su volumen.
     const impactRemaining = Math.max(0, this.shieldImpactUntil - this.time.now);
     const impact = Math.min(1, impactRemaining / 280);
-    this.shieldField.fillStyle(color, 0.07 + impact * 0.28);
+    // La invulnerabilidad se comunica con una pulsacion del campo,
+    // no haciendo desaparecer la nave. Ritmo: unas 3 pulsaciones/segundo.
+    const protectedNow = this.time.now < this.invulnerableUntil;
+    const pulse = protectedNow ? (0.5 + 0.5 * Math.sin(this.time.now * 0.019)) : 0;
+    this.shieldField.fillStyle(color, 0.07 + impact * 0.28 + pulse * 0.17);
     this.shieldField.fillEllipse(0, 0, 114, 118);
     this.shieldField.lineStyle(this.shield === 1 ? 5 : 3, color, 0.78);
     this.shieldField.strokeEllipse(0, 0, 118, 122);
     this.shieldField.lineStyle(12, color, 0.16);
     this.shieldField.strokeEllipse(0, 0, 126, 130);
+    if (impact > 0) {
+      // Onda expansiva: representa el punto de impacto sobre la membrana.
+      const radiusFactor = 1 - impact;
+      this.shieldField.lineStyle(3, 0xffffff, impact * 0.75);
+      this.shieldField.strokeEllipse(0, 0, 55 + radiusFactor * 64, 60 + radiusFactor * 64);
+    }
     if (impact > 0) {
       // Destello blanco breve al recibir un proyectil enemigo.
       this.shieldField.lineStyle(5, 0xffffff, impact * 0.85);
@@ -205,6 +215,33 @@ export default class GameScene extends Phaser.Scene {
       emitting: false          // Solo emite cuando llamamos a explode()
     });
     this.explosionEmitter.setDepth(20);
+
+    // B4: estela de motor de bajo coste. Sigue la nave, sin crear objetos
+    // manualmente en cada fotograma. Limite aproximado: 15 particulas activas.
+    this.engineTrail = this.add.particles(0, 0, 'particle', {
+      follow: this.player,
+      followOffset: { x: 0, y: 43 },
+      speedX: { min: -24, max: 24 },
+      speedY: { min: 85, max: 150 },
+      lifespan: 480,
+      frequency: 75,
+      scale: { start: 0.9, end: 0 },
+      alpha: { start: 0.8, end: 0 },
+      tint: [0x21e6ff, 0x82ffff, 0x247bff],
+      blendMode: 'ADD'
+    });
+    this.engineTrail.setDepth(9);
+  }
+
+  // B4: explosiones mas visibles. El destello desaparece solo.
+  // No modifica dano, puntos ni colisiones.
+  explodeAt(x, y, particles = 18) {
+    this.explosionEmitter.explode(Math.min(particles, 35), x, y);
+    const flash = this.add.circle(x, y, 13, 0xffd78a, 0.85).setDepth(21);
+    this.tweens.add({
+      targets: flash, scale: 3.3, alpha: 0, duration: 180,
+      onComplete: () => flash.destroy()
+    });
   }
 
   // -------------------------------------------------------------------
@@ -372,7 +409,7 @@ export default class GameScene extends Phaser.Scene {
       return;
     }
     // Destruido: explosión, pequeña sacudida y puntos
-    this.explosionEmitter.explode(18, enemy.x, enemy.y);
+    this.explodeAt(enemy.x, enemy.y, 18);
     this.cameras.main.shake(80, 0.004);
     enemy.disableBody(true, true);
     this.score += ENEMY_TYPES[enemy.getData('kind')].score;
@@ -381,7 +418,7 @@ export default class GameScene extends Phaser.Scene {
 
   onPlayerHitByEnemy(player, enemy) {
     if (this.isRespawning || this.time.now < this.invulnerableUntil) return;
-    this.explosionEmitter.explode(18, enemy.x, enemy.y);
+    this.explodeAt(enemy.x, enemy.y, 18);
     enemy.disableBody(true, true);
     this.damagePlayer();
   }
@@ -416,7 +453,7 @@ export default class GameScene extends Phaser.Scene {
     this.isRespawning = true;
     this.dragStart = null;
     this.player.setVelocity(0, 0);
-    this.explosionEmitter.explode(35, this.player.x, this.player.y);
+    this.explodeAt(this.player.x, this.player.y, 35);
     this.player.disableBody(true, true);
     this.updateShieldField();
     if (this.lives <= 0) {
@@ -436,16 +473,13 @@ export default class GameScene extends Phaser.Scene {
     });
   }
 
-  // Durante el parpadeo no puede recibir impactos.
+  // La nave permanece visible. La proteccion se indica con el escudo.
+  // El tiempo de invulnerabilidad sigue siendo el mismo que antes.
   startInvulnerability(durationMs) {
     this.invulnerableUntil = this.time.now + durationMs;
-    this.tweens.killTweensOf(this.player);
     this.player.setAlpha(1);
-    this.tweens.add({
-      targets: this.player, alpha: 0.12, duration: 110, yoyo: true,
-      repeat: Math.max(0, Math.ceil(durationMs / 220) - 1),
-      onComplete: () => this.player.setAlpha(1)
-    });
+    this.shieldPulseActive = true;
+    this.updateShieldField();
   }
 
   gameOver() {
@@ -469,13 +503,16 @@ export default class GameScene extends Phaser.Scene {
     this.bgFar.tilePositionY -= 0.06 * delta;
     this.bgNear.tilePositionY -= 0.18 * delta;
 
+    // Apaga la estela cuando la nave desaparece por una explosion.
+    if (this.engineTrail) this.engineTrail.emitting = !this.isRespawning && !this.isGameOver;
     if (this.isGameOver) return;
-
     if (!this.isRespawning) this.handleKeyboard();
-    // Solo redibujamos durante el breve destello, no permanentemente.
-    if (this.shieldImpactUntil > 0) {
-      this.updateShieldField();
+    // Redibujo limitado al impacto o a la proteccion temporal.
+    // Al terminar, restauramos el aspecto estable del escudo.
+    if (this.shieldImpactUntil > 0 || this.shieldPulseActive) {
       if (time >= this.shieldImpactUntil) this.shieldImpactUntil = 0;
+      if (time >= this.invulnerableUntil) this.shieldPulseActive = false;
+      this.updateShieldField();
     }
     this.updateEnemies(time);
     this.recycleOffscreen();
