@@ -14,12 +14,9 @@ export default class GameScene extends Phaser.Scene {
     super('GameScene');
   }
 
-  // Carga el nuevo sprite antes de que Phaser cree la escena.
-  // Archivo requerido: public/assets/shipPlayer.png.
-  // El resto de sprites de enemigos se incorporaran en B3.
+  // Carga las naves aprobadas antes de crear la escena.
   preload() {
     this.load.image('shipPlayer', 'assets/shipPlayer.png');
-    // B1: imagen del caza enemigo. Su comportamiento sigue siendo el de v0.2-A.
     this.load.image('shipCaza', 'assets/shipCaza.png');
   }
 
@@ -34,11 +31,13 @@ export default class GameScene extends Phaser.Scene {
     this.isGameOver = false;
     this.invulnerableUntil = 0;   // Momento (ms) hasta el que la nave no recibe daño
     this.isRespawning = false;    // Evita disparar o mover durante la explosion
+    this.shieldImpactUntil = 0; // Hasta cuando dura el destello del escudo
 
     this.createTextures();
     this.createBackground();
     this.createPlayer();
     this.createShieldField();
+    this.events.on(Phaser.Scenes.Events.POST_UPDATE, this.alignShield, this);
     this.createPools();
     this.createEffects();
     this.createInput();
@@ -69,15 +68,11 @@ export default class GameScene extends Phaser.Scene {
     g.generateTexture('ship', 64, 72);
     g.clear();
 
-    // Bala del jugador: ancho aumentado de 6 a 12 px para mejorar
-    // la punteria en movil. El cuerpo de colision usa el mismo ancho.
-    // Mantiene la velocidad, cadencia y dano anteriores.
-    g.fillStyle(0xffa800, 0.75);
-    g.fillRect(0, 0, 12, 26);
+    // Bala del jugador: barra amarilla
     g.fillStyle(0xfff36b, 1);
-    g.fillRect(2, 1, 8, 24);
+    g.fillRect(0, 0, 12, 26);
     g.fillStyle(0xffffff, 0.85);
-    g.fillRect(4, 3, 4, 19);
+    g.fillRect(4, 2, 4, 21);
     g.generateTexture('bullet', 12, 26);
     g.clear();
 
@@ -138,9 +133,7 @@ export default class GameScene extends Phaser.Scene {
   // NAVE DEL JUGADOR
   // -------------------------------------------------------------------
   createPlayer() {
-    // Imagen nueva: solo cambia el aspecto de la nave, no sus controles.
     this.player = this.physics.add.image(GAME_WIDTH / 2, GAME_HEIGHT - 180, 'shipPlayer');
-    // Ajuste visual inicial; conservamos las mismas reglas de movimiento.
     this.player.setDisplaySize(100, 105);
     this.player.setCollideWorldBounds(true);     // No puede salir de la pantalla
     this.player.body.setSize(this.player.width * 0.42, this.player.height * 0.55);            // Caja de colisión algo menor que el dibujo (más justo)
@@ -154,23 +147,43 @@ export default class GameScene extends Phaser.Scene {
   // El color se actualiza con cada impacto o recogida de energia.
   createShieldField() {
     this.shieldField = this.add.graphics().setDepth(11);
+    this.shieldField.setPosition(this.player.x, this.player.y);
     this.updateShieldField();
   }
 
+  // Actualiza solo el dibujo, no la posicion. Esto evita el retraso visual.
+  // El escudo tiene tres estados: azul, ambar y rojo.
   updateShieldField() {
     if (!this.shieldField) return;
     this.shieldField.clear();
     if (this.shield <= 0 || this.isRespawning || this.isGameOver) return;
-    const color = this.shield === 3 ? 0x36dfff : this.shield === 2 ? 0xffd54f : 0xff435c;
-    this.shieldField.lineStyle(this.shield === 1 ? 6 : 4, color, 0.85);
-    this.shieldField.strokeEllipse(this.player.x, this.player.y, 94, 102);
-    this.shieldField.lineStyle(9, color, 0.14);
-    this.shieldField.strokeEllipse(this.player.x, this.player.y, 101, 109);
+    const color = this.shield === 3 ? 0x38ddff : this.shield === 2 ? 0xffc54a : 0xff405a;
+    // Pelicula translucida dentro del campo: el jugador percibe su volumen.
+    const impactRemaining = Math.max(0, this.shieldImpactUntil - this.time.now);
+    const impact = Math.min(1, impactRemaining / 280);
+    this.shieldField.fillStyle(color, 0.07 + impact * 0.28);
+    this.shieldField.fillEllipse(0, 0, 114, 118);
+    this.shieldField.lineStyle(this.shield === 1 ? 5 : 3, color, 0.78);
+    this.shieldField.strokeEllipse(0, 0, 118, 122);
+    this.shieldField.lineStyle(12, color, 0.16);
+    this.shieldField.strokeEllipse(0, 0, 126, 130);
+    if (impact > 0) {
+      // Destello blanco breve al recibir un proyectil enemigo.
+      this.shieldField.lineStyle(5, 0xffffff, impact * 0.85);
+      this.shieldField.strokeEllipse(0, 0, 119, 123);
+    }
+  }
+
+  // Phaser mueve los cuerpos fisicos durante el fotograma. Este evento
+  // actualiza la posicion visual del escudo DESPUES de la simulacion.
+  alignShield() {
+    if (!this.shieldField || !this.player) return;
+    this.shieldField.setPosition(this.player.x, this.player.y);
+    this.shieldField.setVisible(!this.isRespawning && !this.isGameOver && this.shield > 0);
   }
 
   createPools() {
     this.playerBullets = this.physics.add.group({ defaultKey: 'bullet', maxSize: POOLS.playerBullets });
-    // El grupo reutiliza objetos, pero ahora su textura predeterminada es el caza naranja.
     this.enemies = this.physics.add.group({ defaultKey: 'shipCaza', maxSize: POOLS.enemies });
     this.enemyBullets = this.physics.add.group({ defaultKey: 'enemyBullet', maxSize: POOLS.enemyBullets });
     this.shieldPowerups = this.physics.add.group({ defaultKey: 'shieldPowerup', maxSize: POOLS.shieldPowerups });
@@ -283,11 +296,8 @@ export default class GameScene extends Phaser.Scene {
     const e = this.enemies.get(x, -40);
     if (!e) return;
     e.enableBody(true, x, -40, true, true);
-    // Cada enemigo reciclado conserva el mismo aspecto y tamano.
-    // No cambiamos sus puntos de vida, disparos ni velocidad en B1.
     e.setTexture('shipCaza');
     e.setDisplaySize(68, 76);
-    // Ajuste de colision proporcional a la nueva imagen.
     e.body.setSize(e.width * 0.62, e.height * 0.62);
     e.clearTint();
     e.setData('hp', ENEMY.hp);
@@ -375,6 +385,8 @@ export default class GameScene extends Phaser.Scene {
   damagePlayer() {
     if (this.isGameOver || this.isRespawning) return;
     this.shield = Math.max(0, this.shield - 1);
+    // La membrana del escudo reacciona durante 280 ms al impacto.
+    this.shieldImpactUntil = this.time.now + 280;
     this.cameras.main.shake(150, 0.01);
     this.cameras.main.flash(120, 255, 60, 60);
     this.updateHud();
@@ -449,7 +461,11 @@ export default class GameScene extends Phaser.Scene {
     if (this.isGameOver) return;
 
     if (!this.isRespawning) this.handleKeyboard();
-    this.updateShieldField();
+    // Solo redibujamos durante el breve destello, no permanentemente.
+    if (this.shieldImpactUntil > 0) {
+      this.updateShieldField();
+      if (time >= this.shieldImpactUntil) this.shieldImpactUntil = 0;
+    }
     this.updateEnemies(time);
     this.recycleOffscreen();
   }
