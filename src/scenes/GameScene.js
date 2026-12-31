@@ -1,5 +1,5 @@
 // =====================================================================
-// GameScene.js — ESCENA DE JUEGO (PROTOTIPO FASE 1B)
+// GameScene.js — PLANETRUM v0.3-C2-A3 (BASE C2-A2)
 // ---------------------------------------------------------------------
 // Contiene: fondo con parallax, nave, disparo automático, enemigos,
 // balas enemigas, colisiones, escudo, vidas, puntuación, efectos
@@ -47,6 +47,7 @@ export default class GameScene extends Phaser.Scene {
     this.shield = PLAYER.shieldMax;
     this.isGameOver = false;
     this.isVictory = false;
+    this.isPausedByUser = false;
     this.finalWaveStarted = false;
     this.levelSpawnsComplete = false;
     this.bossDefeated = false;
@@ -64,6 +65,7 @@ export default class GameScene extends Phaser.Scene {
     this.createEffects();
     this.createInput();
     this.createHud();
+    this.createPauseInterface();
     this.createCollisions();
     this.createTimers();
     this.startLevelWaves();
@@ -308,6 +310,7 @@ export default class GameScene extends Phaser.Scene {
     this.dragStart = null;
 
     this.input.on('pointerdown', (pointer) => {
+      if (this.isPausedByUser) return;
       if (this.isGameOver || this.isVictory) {
         this.advanceLevel();          // En fin de partida, tocar = reintentar
         return;
@@ -316,7 +319,7 @@ export default class GameScene extends Phaser.Scene {
     });
 
     this.input.on('pointermove', (pointer) => {
-      if (!this.dragStart || !pointer.isDown || this.isGameOver || this.isRespawning) return;
+      if (!this.dragStart || !pointer.isDown || this.isGameOver || this.isVictory || this.isPausedByUser || this.isRespawning) return;
       // Nueva posición = posición inicial de la nave + lo que se ha movido el dedo
       const x = this.dragStart.sx + (pointer.x - this.dragStart.px) * PLAYER.dragFactor;
       const y = this.dragStart.sy + (pointer.y - this.dragStart.py) * PLAYER.dragFactor;
@@ -338,29 +341,179 @@ export default class GameScene extends Phaser.Scene {
   // -------------------------------------------------------------------
   // HUD: textos fijos en pantalla (en catalán; los idiomas llegan en la Fase 2)
   // -------------------------------------------------------------------
+  // C2-A2: paneles oscuros de esquinas redondeadas, sin alterar mecanicas.
+  // Las coordenadas estan en el lienzo logico 720x1280.
+  makeHudPanel(x, y, width, height) {
+    const g = this.add.graphics().setDepth(28);
+    g.fillStyle(0x061a2b, 0.83);
+    g.fillRoundedRect(x, y, width, height, 18);
+    g.lineStyle(2, 0x39d9ef, 0.48);
+    g.strokeRoundedRect(x, y, width, height, 18);
+    return g;
+  }
+
   createHud() {
-    const style = { fontFamily: 'Arial', fontSize: '30px', color: '#ffffff' };
-    this.scoreText = this.add.text(20, 20, '', style).setDepth(30);
-    this.livesText = this.add.text(GAME_WIDTH - 20, 20, '', style).setOrigin(1, 0).setDepth(30);
-    this.shieldText = this.add.text(GAME_WIDTH - 20, 60, '', { ...style, color: '#7ff6ff' }).setOrigin(1, 0).setDepth(30);
-    this.add.text(GAME_WIDTH - 10, GAME_HEIGHT - 10, `Planetrum ${GAME_VERSION}`,
-      { fontFamily: 'Arial', fontSize: '20px', color: '#888888' }).setOrigin(1, 1).setDepth(30);
-    this.levelText = this.add.text(GAME_WIDTH / 2, 20,
-      `MERCURI ${this.levelNumber}/4`,
-      { fontFamily: 'Arial', fontSize: '24px', color: '#ffd29a' })
+    // Panel izquierdo: puntuacion. Centro: mundo, nivel y progreso.
+    // Panel derecho: escudo, vidas y pausa (el boton se crea aparte).
+    this.makeHudPanel(10, 10, 190, 66);
+    this.makeHudPanel(207, 10, 305, 112);
+    this.makeHudPanel(518, 10, 192, 135);
+    const font = { fontFamily: 'Arial', fontSize: '25px', color: '#ffffff', fontStyle: 'bold' };
+    this.scoreText = this.add.text(22, 28, '', font).setDepth(30);
+    this.levelText = this.add.text(360, 24,
+      `MERCURI · NIVELL ${String(this.levelNumber).padStart(2, '0')}`,
+      { fontFamily: 'Arial', fontSize: '23px', color: '#ffffff', fontStyle: 'bold' })
       .setOrigin(0.5, 0).setDepth(30);
-    this.bossHealthText = this.add.text(GAME_WIDTH / 2, 95, '',
-      { fontFamily: 'Arial', fontSize: '25px', color: '#ffb96b' })
-      .setOrigin(0.5).setDepth(30);
+
+    // Vidas: naves mas grandes con un circulo luminoso discreto detras.
+    this.lifeIcons = Array.from({ length: PLAYER.lives }, (_, i) => {
+      const x = 551 + i * 56;
+      this.add.circle(x, 46, 23, 0x1d7084, 0.30).setDepth(29);
+      return this.add.image(x, 46, 'shipPlayer').setDisplaySize(41, 44).setDepth(30);
+    });
+
+    // Barra de progreso de extremos redondeados. Representa tiempo transcurrido.
+    this.add.rectangle(360, 87, 274, 16, 0x102b39).setDepth(29);
+    this.progressTrack = this.add.graphics().setDepth(30);
+    this.progressTrack.fillStyle(0x173a49, 1);
+    this.progressTrack.fillRoundedRect(223, 79, 274, 16, 8);
+    this.progressFill = this.add.graphics().setDepth(31);
+
+    // Escudo: tres unidades discretas representadas como porcentaje y barra.
+    this.shieldText = this.add.text(535, 88, '',
+      { fontFamily: 'Arial', fontSize: '21px', color: '#ffffff', fontStyle: 'bold' }).setDepth(30);
+    this.shieldBar = this.add.graphics().setDepth(31);
+    this.bossHealthText = this.add.text(GAME_WIDTH / 2, 155, '',
+      { fontFamily: 'Arial', fontSize: '25px', color: '#ffb96b' }).setOrigin(0.5).setDepth(30);
+    this.add.text(GAME_WIDTH - 10, GAME_HEIGHT - 10, `Planetrum ${GAME_VERSION}`,
+      { fontFamily: 'Arial', fontSize: '20px', color: '#a7b7c0' }).setOrigin(1, 1).setDepth(30);
     this.updateHud();
   }
 
   updateHud() {
     this.scoreText.setText(`Punts: ${this.score}`);
-    this.livesText.setText(`Vides: ${this.lives}`);
-    this.shieldText.setText(`Escut: ${'■'.repeat(this.shield)}${'□'.repeat(PLAYER.shieldMax - this.shield)}`);
+    this.lifeIcons.forEach((icon, i) => icon.setVisible(i < this.lives));
+    const percent = Math.round(100 * this.shield / PLAYER.shieldMax);
+    const color = this.shield >= 3 ? 0x36dfff : this.shield === 2 ? 0xffc54a : 0xff405a;
+    this.shieldText.setText(`ESCUT ${percent}%`);
+    this.shieldBar.clear();
+    this.shieldBar.fillStyle(0x163647, 1);
+    this.shieldBar.fillRoundedRect(535, 118, 157, 12, 6);
+    if (this.shield > 0) {
+      this.shieldBar.fillStyle(color, 1);
+      this.shieldBar.fillRoundedRect(535, 118, 157 * this.shield / PLAYER.shieldMax, 12, 6);
+    }
     if (this.bossHealthText) this.bossHealthText.setText(
       this.boss?.active ? `FORJA ORBITAL ${this.boss.getData('hp')}/90` : '');
+  }
+
+  // -------------------------------------------------------------------
+  // C2-A: pausa y ajustes. No modifica las oleadas ni el equilibrio.
+  // Se congela la simulacion, pero la interfaz continua recibiendo toques.
+  // -------------------------------------------------------------------
+  // C2-A3: interfaz redondeada para pausa, ajustes y confirmacion.
+  // La simulacion se congela; solo se cambian los elementos visuales.
+  createPauseInterface() {
+    // Boton redondeado coherente con los paneles del HUD.
+    const bg = this.add.graphics().setDepth(34);
+    bg.fillStyle(0x0b3a50, 0.96).fillRoundedRect(636, 157, 62, 62, 18);
+    bg.lineStyle(2, 0x59e5f3, 0.85).strokeRoundedRect(636, 157, 62, 62, 18);
+    this.pauseButton = this.add.text(667, 188, 'Ⅱ',
+      {fontFamily:'Arial',fontSize:'39px',color:'#ffffff',fontStyle:'bold'})
+      .setOrigin(0.5).setDepth(35);
+    const hit = this.add.zone(667, 188, 70, 70).setDepth(36).setInteractive({useHandCursor:true});
+    hit.on('pointerdown', (pointer, lx, ly, event) => {
+      event.stopPropagation();
+      if (!this.isGameOver && !this.isVictory) this.openPauseMenu();
+    });
+    this.input.keyboard.on('keydown-P', () => {
+      if (this.isPausedByUser) this.closePauseMenu();
+      else if (!this.isGameOver && !this.isVictory) this.openPauseMenu();
+    });
+    this.pauseUi = [];
+  }
+
+  // Todas las piezas creadas se registran para eliminarlas al cambiar de menu.
+  addPausePanel(title, subtitle = '') {
+    const dim = this.add.rectangle(GAME_WIDTH/2,GAME_HEIGHT/2,GAME_WIDTH,GAME_HEIGHT,0x020d17,0.78).setDepth(50);
+    const panel = this.add.graphics().setDepth(51);
+    panel.fillStyle(0x082638,0.97).fillRoundedRect(84,285,552,720,38);
+    panel.lineStyle(3,0x42d8eb,0.9).strokeRoundedRect(84,285,552,720,38);
+    const heading = this.add.text(GAME_WIDTH/2,345,title,
+      {fontFamily:'Arial',fontSize:'48px',color:'#e3fcff',fontStyle:'bold'}).setOrigin(0.5).setDepth(52);
+    this.pauseUi.push(dim,panel,heading);
+    if (subtitle) this.pauseUi.push(this.add.text(GAME_WIDTH/2,425,subtitle,
+      {fontFamily:'Arial',fontSize:'26px',color:'#bbdbe4',align:'center',wordWrap:{width:470}})
+      .setOrigin(0.5).setDepth(52));
+  }
+
+  addPauseText(y,label,action,danger=false) {
+    const x=GAME_WIDTH/2, w=425,h=80;
+    const bg=this.add.graphics().setDepth(52);
+    bg.fillStyle(danger?0x612b3b:0x12566b,0.98).fillRoundedRect(x-w/2,y-h/2,w,h,22);
+    bg.lineStyle(2,danger?0xff889c:0x72e5ee,0.85).strokeRoundedRect(x-w/2,y-h/2,w,h,22);
+    const text=this.add.text(x,y,label,
+      {fontFamily:'Arial',fontSize:'28px',fontStyle:'bold',color:'#ffffff'})
+      .setOrigin(0.5).setDepth(53);
+    const hit=this.add.zone(x,y,w,h).setDepth(54).setInteractive({useHandCursor:true});
+    hit.on('pointerdown',(pointer,lx,ly,event)=>{event.stopPropagation();action();});
+    this.pauseUi.push(bg,text,hit);
+  }
+
+  clearPauseUi() {
+    this.pauseUi.forEach(item=>item.destroy());
+    this.pauseUi=[];
+  }
+
+  // Separar el cambio de vista de la pausa evita reanudar accidentalmente.
+  showPauseMain() {
+    this.clearPauseUi();
+    this.addPausePanel('PAUSA','MERCURI · NIVELL '+String(this.levelNumber).padStart(2,'0'));
+    this.addPauseText(550,'CONTINUAR',()=>this.closePauseMenu());
+    this.addPauseText(665,'CONFIGURACIÓ',()=>this.showPauseSettings());
+    this.addPauseText(780,'ABANDONAR NIVELL',()=>this.confirmExitLevel(),true);
+  }
+
+  openPauseMenu() {
+    if (this.isPausedByUser) return;
+    this.isPausedByUser=true;
+    this.dragStart=null;
+    this.player.body.setVelocity(0,0);
+    this.physics.world.pause();
+    this.time.paused=true;
+    this.tweens.pauseAll();
+    this.showPauseMain();
+  }
+
+  showPauseSettings() {
+    this.clearPauseUi();
+    this.addPausePanel('CONFIGURACIÓ','El so encara no està implementat.');
+    this.addPauseText(585,this.sound.mute?'SO: DESACTIVAT':'SO: ACTIVAT',()=>{
+      this.sound.mute=!this.sound.mute;
+      this.showPauseSettings();
+    });
+    this.addPauseText(720,'TORNAR',()=>this.showPauseMain());
+  }
+
+  confirmExitLevel() {
+    this.clearPauseUi();
+    this.addPausePanel('ABANDONAR?','Perdràs el progrés d’aquest intent.');
+    this.addPauseText(590,'CONTINUAR JUGANT',()=>this.showPauseMain());
+    // El mapa no existe aun; no fingimos navegar a una pantalla inexistente.
+    this.addPauseText(720,'REINICIAR NIVELL',()=>{
+      this.closePauseMenu();
+      this.scene.restart({level:this.levelNumber,score:this.levelStartScore,
+        lives:this.lives,debug:this.debugRun});
+    },true);
+  }
+
+  closePauseMenu() {
+    if (!this.isPausedByUser) return;
+    this.clearPauseUi();
+    this.time.paused=false;
+    this.tweens.resumeAll();
+    this.physics.world.resume();
+    this.isPausedByUser=false;
   }
 
   // -------------------------------------------------------------------
@@ -672,7 +825,16 @@ export default class GameScene extends Phaser.Scene {
 
     // Apaga la estela cuando la nave desaparece por una explosion.
     if (this.engineTrail) this.engineTrail.emitting = !this.isRespawning && !this.isGameOver;
-    if (this.isGameOver || this.isVictory) return;
+    if (this.isGameOver || this.isVictory || this.isPausedByUser) return;
+    // Actualizacion visual, independiente de los disparos y las oleadas.
+    const progress = Phaser.Math.Clamp((time - this.levelStartedAt) /
+      (this.level.duration * 1000), 0, 1);
+    // Redibujamos solo la barra visual; no afecta a los tiempos del nivel.
+    this.progressFill.clear();
+    if (progress > 0) {
+      this.progressFill.fillStyle(0x4af0ce, 1);
+      this.progressFill.fillRoundedRect(223, 79, Math.max(8, 274 * progress), 16, 8);
+    }
     if (this.levelSpawnsComplete && this.enemies.countActive(true) === 0) {
       this.victory();
       return;

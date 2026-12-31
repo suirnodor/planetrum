@@ -9,8 +9,10 @@
 export const GAME_WIDTH = 720;
 export const GAME_HEIGHT = 1280;
 
-// Versión visible en pantalla (debe coincidir con el commit de Git).
-export const GAME_VERSION = 'v0.3-C1R';
+// VERSION DEL CODIGO FUENTE. Actualizar en CADA entrega.
+// Version anterior: v0.3-C1S (la etiqueta C1R estaba desactualizada).
+// C2-A3: menus de pausa y botones redondeados. HUD C2-A2 conservado.
+export const GAME_VERSION = 'v0.3-C2-A3';
 
 // --- Nave del jugador ---
 export const PLAYER = {
