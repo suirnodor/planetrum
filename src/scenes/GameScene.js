@@ -7,6 +7,7 @@
 // Los números de equilibrio están en config/gameConfig.js.
 // =====================================================================
 import Phaser from 'phaser';
+import { MERCURY_LEVELS } from '../levels/mercurio.js';
 import { GAME_WIDTH, GAME_HEIGHT, GAME_VERSION, PLAYER, ENEMY, POOLS, ENEMY_TYPES } from '../config/gameConfig.js';
 
 export default class GameScene extends Phaser.Scene {
@@ -28,12 +29,28 @@ export default class GameScene extends Phaser.Scene {
   // -------------------------------------------------------------------
   // create(): se ejecuta una vez al empezar (y en cada reinicio)
   // -------------------------------------------------------------------
+  // El nivel se recibe al reiniciar o avanzar desde la pantalla de victoria.
+  init(data) {
+    this.levelNumber = Math.min(4, Math.max(1, Number(data?.level) || 1));
+    this.level = MERCURY_LEVELS[this.levelNumber - 1];
+    // La puntuacion y las vidas viajan entre niveles, salvo partida nueva.
+    this.carriedScore = Math.max(0, Number(data?.score) || 0);
+    this.carriedLives = Number.isFinite(data?.lives) ? data.lives : PLAYER.lives;
+    this.debugRun = Boolean(data?.debug);
+  }
+
   create() {
     // Estado de la partida
-    this.score = 0;
-    this.lives = PLAYER.lives;
+    this.score = this.carriedScore;
+    this.levelStartScore = this.score;
+    this.lives = this.carriedLives;
     this.shield = PLAYER.shieldMax;
     this.isGameOver = false;
+    this.isVictory = false;
+    this.finalWaveStarted = false;
+    this.levelSpawnsComplete = false;
+    this.bossDefeated = false;
+    this.levelStartedAt = this.time.now;
     this.invulnerableUntil = 0;   // Momento (ms) hasta el que la nave no recibe daño
     this.isRespawning = false;    // Evita disparar o mover durante la explosion
     this.shieldImpactUntil = 0; // Hasta cuando dura el destello del escudo
@@ -49,6 +66,7 @@ export default class GameScene extends Phaser.Scene {
     this.createHud();
     this.createCollisions();
     this.createTimers();
+    this.startLevelWaves();
   }
 
   // -------------------------------------------------------------------
@@ -165,7 +183,7 @@ export default class GameScene extends Phaser.Scene {
     this.player = this.physics.add.image(GAME_WIDTH / 2, GAME_HEIGHT - 180, 'shipPlayer');
     this.player.setDisplaySize(100, 105);
     this.player.setCollideWorldBounds(true);     // No puede salir de la pantalla
-    this.player.body.setSize(this.player.width * 0.42, this.player.height * 0.55);            // Caja de colisión algo menor que el dibujo (más justo)
+    this.player.body.setSize(this.player.width * 0.66, this.player.height * 0.72);            // Caja de colisión algo menor que el dibujo (más justo)
     this.player.setDepth(10);
   }
 
@@ -278,13 +296,20 @@ export default class GameScene extends Phaser.Scene {
   createInput() {
     this.cursors = this.input.keyboard.createCursorKeys();
     this.keys = this.input.keyboard.addKeys('W,A,S,D,SPACE');
+    // Selector de depuracion para probar los cuatro niveles sin esperar.
+    // Teclas 1-4, no se mostrara en la interfaz publica definitiva.
+    this.input.keyboard.on('keydown', (event) => {
+      if (['Digit1','Digit2','Digit3','Digit4'].includes(event.code)) {
+        this.scene.restart({ level: Number(event.code.slice(-1)), debug: true });
+      }
+    });
 
     // Arrastre relativo: guardamos dónde empezó el dedo y dónde estaba la nave
     this.dragStart = null;
 
     this.input.on('pointerdown', (pointer) => {
-      if (this.isGameOver) {
-        this.scene.restart();          // En fin de partida, tocar = reintentar
+      if (this.isGameOver || this.isVictory) {
+        this.advanceLevel();          // En fin de partida, tocar = reintentar
         return;
       }
       this.dragStart = { px: pointer.x, py: pointer.y, sx: this.player.x, sy: this.player.y };
@@ -307,7 +332,7 @@ export default class GameScene extends Phaser.Scene {
     this.input.on('pointerup', () => { this.dragStart = null; });
 
     // En PC, Espacio también reinicia tras el fin de partida
-    this.keys.SPACE.on('down', () => { if (this.isGameOver) this.scene.restart(); });
+    this.keys.SPACE.on('down', () => { if (this.isGameOver || this.isVictory) this.advanceLevel(); });
   }
 
   // -------------------------------------------------------------------
@@ -320,6 +345,13 @@ export default class GameScene extends Phaser.Scene {
     this.shieldText = this.add.text(GAME_WIDTH - 20, 60, '', { ...style, color: '#7ff6ff' }).setOrigin(1, 0).setDepth(30);
     this.add.text(GAME_WIDTH - 10, GAME_HEIGHT - 10, `Planetrum ${GAME_VERSION}`,
       { fontFamily: 'Arial', fontSize: '20px', color: '#888888' }).setOrigin(1, 1).setDepth(30);
+    this.levelText = this.add.text(GAME_WIDTH / 2, 20,
+      `MERCURI ${this.levelNumber}/4`,
+      { fontFamily: 'Arial', fontSize: '24px', color: '#ffd29a' })
+      .setOrigin(0.5, 0).setDepth(30);
+    this.bossHealthText = this.add.text(GAME_WIDTH / 2, 95, '',
+      { fontFamily: 'Arial', fontSize: '25px', color: '#ffb96b' })
+      .setOrigin(0.5).setDepth(30);
     this.updateHud();
   }
 
@@ -327,6 +359,8 @@ export default class GameScene extends Phaser.Scene {
     this.scoreText.setText(`Punts: ${this.score}`);
     this.livesText.setText(`Vides: ${this.lives}`);
     this.shieldText.setText(`Escut: ${'■'.repeat(this.shield)}${'□'.repeat(PLAYER.shieldMax - this.shield)}`);
+    if (this.bossHealthText) this.bossHealthText.setText(
+      this.boss?.active ? `FORJA ORBITAL ${this.boss.getData('hp')}/90` : '');
   }
 
   // -------------------------------------------------------------------
@@ -344,12 +378,107 @@ export default class GameScene extends Phaser.Scene {
   // -------------------------------------------------------------------
   createTimers() {
     this.time.addEvent({ delay: PLAYER.fireRateMs, loop: true, callback: this.firePlayerBullet, callbackScope: this });
-    this.time.addEvent({ delay: ENEMY.spawnEveryMs, loop: true, callback: this.spawnEnemy, callbackScope: this });
-    this.time.addEvent({ delay: PLAYER.powerupEveryMs, loop: true, callback: this.spawnShieldPowerup, callbackScope: this });
+  }
+
+  // Las oleadas se programan una sola vez por nivel, desde sus datos.
+  // Al finalizar el tiempo, se activa la oleada final o el jefe.
+  startLevelWaves() {
+    // Programacion determinista: las oleadas aparecen a tiempos concretos.
+    for (const wave of this.level.waves) {
+      this.time.delayedCall(wave.at * 1000, () => {
+        if (this.isGameOver || this.isVictory) return;
+        if (wave.final) {
+          this.finalWaveStarted = true;
+          // Sin aviso: la formacion final comunica el cambio de ritmo.
+          this.tweens.killTweensOf(this.mercuryBackground);
+        }
+        wave.count && Array.from({length: wave.count}, (_, i) => {
+          this.time.delayedCall(i * wave.spacing, () => {
+            if (!this.isGameOver && !this.isVictory)
+              this.spawnEnemy(wave.type, i, wave.count, wave.formation);
+          });
+        });
+      });
+    }
+    // Los escudos aparecen en momentos definidos, no cada 22 segundos.
+    for (const seconds of this.level.powerups || []) {
+      this.time.delayedCall(seconds * 1000, () => {
+        if (!this.isGameOver && !this.isVictory) this.spawnShieldPowerup();
+      });
+    }
+    this.time.delayedCall(this.level.duration * 1000, () => {
+      if (this.isGameOver || this.isVictory) return;
+      this.levelSpawnsComplete = !this.level.boss;
+      if (this.level.boss) {
+        this.showLevelMessage('FORJA ORBITAL');
+        this.spawnBoss();
+      }
+    });
+  }
+
+  showLevelMessage(message) {
+    const label = this.add.text(GAME_WIDTH / 2, GAME_HEIGHT * 0.28, message,
+      { fontFamily: 'Arial', fontSize: '45px', color: '#fff1b5', fontStyle: 'bold' })
+      .setOrigin(0.5).setDepth(35);
+    this.tweens.add({ targets: label, alpha: 0, y: label.y - 40,
+      duration: 1600, onComplete: () => label.destroy() });
+  }
+
+  // Jefe provisional: utiliza el sprite pesado, aumentado y reforzado.
+  // Su arte y patrones por fases se desarrollaran en C3.
+  spawnBoss() {
+    const boss = this.enemies.get(GAME_WIDTH / 2, -80);
+    if (!boss) { this.time.delayedCall(500, () => this.spawnBoss()); return; }
+    boss.enableBody(true, GAME_WIDTH / 2, 130, true, true);
+    boss.setTexture('shipHeavy').setDisplaySize(260, 245);
+    boss.body.setSize(boss.width * 0.6, boss.height * 0.6);
+    boss.setData('kind', 'boss');
+    boss.setData('hp', 90);
+    boss.setData('maxHp', 90);
+    this.boss = boss;
+    boss.setData('nextFire', this.time.now + 700);
+    boss.setData('bornAt', this.time.now);
+    boss.body.setVelocity(0, 0);
+  }
+
+  victory() {
+    if (this.isGameOver || this.isVictory) return;
+    this.isVictory = true;
+    this.physics.pause();
+    // La puntuacion queda congelada durante la pantalla de victoria.
+    this.finalScore = this.score;
+    this.add.rectangle(0, 0, GAME_WIDTH, GAME_HEIGHT, 0x000000, 0.72).setOrigin(0).setDepth(40);
+    // Celebracion visible: destellos y texto animado, sin cambiar puntuacion.
+    for (let i=0; i<5; i++) this.time.delayedCall(i*130, () => {
+      this.explodeAt(110+i*125, GAME_HEIGHT/2-150, 25);
+    });
+    const title = this.add.text(GAME_WIDTH/2, GAME_HEIGHT/2-95, 'NIVELL SUPERAT!',
+      {fontFamily:'Arial',fontSize:'52px',color:'#7fffc2',fontStyle:'bold'})
+      .setOrigin(0.5).setDepth(45).setScale(0.35);
+    this.tweens.add({targets:title,scale:1,duration:550,ease:'Back.Out'});
+    this.add.text(GAME_WIDTH/2,GAME_HEIGHT/2+5,
+      `Nivell: ${this.finalScore-this.levelStartScore}   Total: ${this.finalScore}`,
+      {fontFamily:'Arial',fontSize:'29px',color:'#ffffff'}).setOrigin(0.5).setDepth(45);
+    // Boton tactil visible. El controlador general de pointerdown sigue funcionando.
+    const button = this.add.rectangle(GAME_WIDTH/2, GAME_HEIGHT/2+120, 360, 72, 0x126b77, 0.95)
+      .setStrokeStyle(3, 0x7fffc2).setDepth(45).setInteractive({useHandCursor:true});
+    this.add.text(GAME_WIDTH/2, GAME_HEIGHT/2+120,
+      this.levelNumber < 4 ? 'SEGÜENT NIVELL' : 'TORNAR A COMENÇAR',
+      {fontFamily:'Arial',fontSize:'29px',fontStyle:'bold',color:'#ffffff'})
+      .setOrigin(0.5).setDepth(46);
+    this.tweens.add({targets:button,alpha:0.65,duration:550,yoyo:true,repeat:-1});
+  }
+
+  advanceLevel() {
+    const next = this.isVictory ? (this.levelNumber < 4 ? this.levelNumber + 1 : 1) : this.levelNumber;
+    this.scene.restart({ level: next,
+      score: this.isVictory && next !== 1 ? (this.finalScore ?? this.score) : 0,
+      lives: this.isVictory && next !== 1 ? this.lives : PLAYER.lives,
+      debug: this.debugRun });
   }
 
   firePlayerBullet() {
-    if (this.isGameOver || this.isRespawning) return;
+    if (this.isGameOver || this.isVictory || this.isRespawning) return;
     const b = this.playerBullets.get(this.player.x, this.player.y - 40);
     if (!b) return;                                  // Pool lleno: se omite un disparo
     b.enableBody(true, this.player.x, this.player.y - 40, true, true);
@@ -358,11 +487,16 @@ export default class GameScene extends Phaser.Scene {
 
   // Genera enemigos de tres tipos usando el pool existente.
   // Las probabilidades son provisionales y se equilibraran en Mercurio.
-  spawnEnemy() {
-    if (this.isGameOver) return;
-    const x = Phaser.Math.Between(65, GAME_WIDTH - 65);
+  spawnEnemy(forcedKind = null, index = 0, count = 1, formation = "v") {
+    if (this.isGameOver || this.isVictory) return;
+    const slot = count > 1 ? index / (count - 1) : 0.5;
+    // Formaciones en V, ataques laterales y escalonados.
+    const x = formation === 'left' ? 70 + slot * 310 :
+      formation === 'right' ? GAME_WIDTH - 70 - slot * 310 :
+      formation === 'stagger' ? 95 + (index % 4) * 170 :
+      75 + slot * (GAME_WIDTH - 150);
     const roll = Math.random();
-    const kind = roll < 0.50 ? 'caza' : roll < 0.85 ? 'wave' : 'heavy';
+    const kind = forcedKind || (roll < 0.50 ? 'caza' : roll < 0.85 ? 'wave' : 'heavy');
     const spec = ENEMY_TYPES[kind];
     const e = this.enemies.get(x, -60);
     if (!e) return;
@@ -386,6 +520,7 @@ export default class GameScene extends Phaser.Scene {
     const item = this.shieldPowerups.get(x, -30);
     if (!item) return;
     item.enableBody(true, x, -30, true, true);
+    item.body.setSize(40, 40);
     item.body.setVelocity(0, 145);
   }
 
@@ -412,11 +547,11 @@ export default class GameScene extends Phaser.Scene {
   }
 
   // El enemigo dispara apuntando a la posición actual de la nave
-  fireEnemyBullet(enemy) {
+  fireEnemyBullet(enemy, angleOffset = 0) {
     const b = this.enemyBullets.get(enemy.x, enemy.y + 20);
     if (!b) return;
     b.enableBody(true, enemy.x, enemy.y + 20, true, true);
-    const angle = Phaser.Math.Angle.Between(enemy.x, enemy.y, this.player.x, this.player.y);
+    const angle = Phaser.Math.Angle.Between(enemy.x, enemy.y, this.player.x, this.player.y) + Phaser.Math.DegToRad(angleOffset / 3);
     this.physics.velocityFromRotation(angle, ENEMY.bulletSpeed, b.body.velocity);
   }
 
@@ -427,6 +562,7 @@ export default class GameScene extends Phaser.Scene {
     bullet.disableBody(true, true);                  // La bala vuelve al pool
     const hp = enemy.getData('hp') - 1;
     enemy.setData('hp', hp);
+    this.updateHud();
 
     if (hp > 0) {
       // Parpadeo blanco breve al recibir daño
@@ -438,7 +574,12 @@ export default class GameScene extends Phaser.Scene {
     this.explodeAt(enemy.x, enemy.y, 18);
     this.cameras.main.shake(80, 0.004);
     enemy.disableBody(true, true);
-    this.score += ENEMY_TYPES[enemy.getData('kind')].score;
+    const defeatedKind = enemy.getData('kind');
+    if (!this.isVictory && !this.isGameOver) this.score += defeatedKind === 'boss' ? 3000 : ENEMY_TYPES[defeatedKind].score;
+    if (defeatedKind === 'boss') {
+      this.bossDefeated = true;
+      this.time.delayedCall(1200, () => this.victory());
+    }
     this.updateHud();
   }
 
@@ -531,7 +672,11 @@ export default class GameScene extends Phaser.Scene {
 
     // Apaga la estela cuando la nave desaparece por una explosion.
     if (this.engineTrail) this.engineTrail.emitting = !this.isRespawning && !this.isGameOver;
-    if (this.isGameOver) return;
+    if (this.isGameOver || this.isVictory) return;
+    if (this.levelSpawnsComplete && this.enemies.countActive(true) === 0) {
+      this.victory();
+      return;
+    }
     if (!this.isRespawning) this.handleKeyboard();
     // Redibujo limitado al impacto o a la proteccion temporal.
     // Al terminar, restauramos el aspecto estable del escudo.
@@ -560,6 +705,22 @@ export default class GameScene extends Phaser.Scene {
 
   updateEnemies(time) {
     this.enemies.children.each((e) => {
+      if (e.active && e.getData('kind') === 'boss') {
+        const elapsed = time - e.getData('bornAt');
+        const fast = (elapsed % 9000) < 1100;
+        e.body.setVelocityX(Math.cos(elapsed / (fast ? 270 : 950)) * (fast ? 300 : 95));
+        if (e.x < 150) e.body.setVelocityX(Math.abs(e.body.velocity.x));
+        if (e.x > GAME_WIDTH - 150) e.body.setVelocityX(-Math.abs(e.body.velocity.x));
+        if (time > e.getData('nextFire')) {
+          for (const dx of [-170,-85,0,85,170]) this.fireEnemyBullet(e, dx);
+          e.setData('nextFire', time + 900);
+        }
+        // Humo de aviso al bajar de media vida; sin imagen externa.
+        if (e.getData('hp') < 45 && Math.random() < 0.10) {
+          this.explosionEmitter.explode(2, e.x + Phaser.Math.Between(-65,65), e.y + 25);
+        }
+        return;
+      }
       // Solo el ondulante cambia de direccion horizontal periodicamente.
       if (e.active && e.getData('kind') === 'wave') {
         const vx = Math.cos((time - e.getData('bornAt')) / 360) * 170;
