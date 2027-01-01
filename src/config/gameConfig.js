@@ -11,8 +11,12 @@ export const GAME_HEIGHT = 1280;
 
 // VERSION DEL CODIGO FUENTE. Actualizar en CADA entrega.
 // Version anterior: v0.3-C1S (la etiqueta C1R estaba desactualizada).
-// C2-A3: menus de pausa y botones redondeados. HUD C2-A2 conservado.
-export const GAME_VERSION = 'v0.3-C2-A3';
+// C2-C1R1: esfera sin aro, naves mayores, colisiones conservadas.
+// C2-C1R: MenuScene independiente, pantalla inicial sin Mercurio.
+// C2-C1: plasma y capsula conservados.
+// C2-B: salida automatica de la nave y pantalla de victoria redondeada.
+// Base: C2-A3 validada; oleadas, colisiones y puntuacion conservadas.
+export const GAME_VERSION = 'v0.3-C2-C1R1';
 
 // --- Nave del jugador ---
 export const PLAYER = {

@@ -1,5 +1,5 @@
 // =====================================================================
-// GameScene.js — PLANETRUM v0.3-C2-A3 (BASE C2-A2)
+// GameScene.js — PLANETRUM v0.3-C2-C1R1 (BASE C2-C1R)
 // ---------------------------------------------------------------------
 // Contiene: fondo con parallax, nave, disparo automático, enemigos,
 // balas enemigas, colisiones, escudo, vidas, puntuación, efectos
@@ -37,6 +37,8 @@ export default class GameScene extends Phaser.Scene {
     this.carriedScore = Math.max(0, Number(data?.score) || 0);
     this.carriedLives = Number.isFinite(data?.lives) ? data.lives : PLAYER.lives;
     this.debugRun = Boolean(data?.debug);
+    // C2-C1R: el menu principal vive en MenuScene, no sobre el juego.
+    this.showStartMenu = false;
   }
 
   create() {
@@ -47,7 +49,9 @@ export default class GameScene extends Phaser.Scene {
     this.shield = PLAYER.shieldMax;
     this.isGameOver = false;
     this.isVictory = false;
+    this.victoryScreenReady = false; // No permitir continuar antes de la animacion.
     this.isPausedByUser = false;
+    this.menuActive = false;
     this.finalWaveStarted = false;
     this.levelSpawnsComplete = false;
     this.bossDefeated = false;
@@ -69,6 +73,7 @@ export default class GameScene extends Phaser.Scene {
     this.createCollisions();
     this.createTimers();
     this.startLevelWaves();
+
   }
 
   // -------------------------------------------------------------------
@@ -93,12 +98,15 @@ export default class GameScene extends Phaser.Scene {
     g.generateTexture('ship', 64, 72);
     g.clear();
 
-    // Bala del jugador: barra amarilla
-    g.fillStyle(0xfff36b, 1);
-    g.fillRect(0, 0, 12, 26);
-    g.fillStyle(0xffffff, 0.85);
-    g.fillRect(4, 2, 4, 21);
-    g.generateTexture('bullet', 12, 26);
+    // C2-C1: proyectil de plasma ovalado. Misma textura 'bullet',
+    // misma cadencia, velocidad y dano; solo cambia el dibujo.
+    g.fillStyle(0xff7c21, 0.22);
+    g.fillEllipse(14, 24, 26, 47);  // Halo naranja semitransparente.
+    g.fillStyle(0xffb52d, 0.8);
+    g.fillEllipse(14, 20, 16, 36);  // Plasma exterior.
+    g.fillStyle(0xfff8b2, 1);
+    g.fillEllipse(14, 16, 8, 24);   // Nucleo amarillo-blanco.
+    g.generateTexture('bullet', 28, 50);
     g.clear();
 
     // Enemigo: rombo naranja con borde
@@ -122,11 +130,16 @@ export default class GameScene extends Phaser.Scene {
     g.fillCircle(4, 4, 4);
     g.generateTexture('particle', 8, 8);
     g.clear();
-    // Power-up verde: simbolo circular con cruz de energia.
-    g.fillStyle(0x064b32, 1); g.fillCircle(20, 20, 19);
-    g.lineStyle(4, 0x54ff9b, 1); g.strokeCircle(20, 20, 17);
-    g.fillStyle(0xcaffdc, 1); g.fillRect(17, 8, 6, 24); g.fillRect(8, 17, 24, 6);
-    g.generateTexture('shieldPowerup', 40, 40);
+    // C2-C1: capsula metalica con nucleo verde. La textura sigue
+    // llamandose 'shieldPowerup' para no alterar pools ni colisiones.
+    g.fillStyle(0x071c25, 0.45); g.fillRoundedRect(2, 2, 44, 54, 16);
+    g.fillStyle(0x9ab9c3, 1); g.fillRoundedRect(6, 5, 36, 48, 13);
+    g.fillStyle(0x263f4d, 1); g.fillRoundedRect(11, 10, 26, 38, 10);
+    g.fillStyle(0x24ed87, 0.3); g.fillEllipse(24, 29, 25, 34);
+    g.fillStyle(0x5bffad, 1); g.fillEllipse(24, 29, 15, 24);
+    g.fillStyle(0xe3ffed, 0.9); g.fillEllipse(24, 26, 6, 12);
+    g.fillStyle(0xeffbff, 0.8); g.fillRect(17, 6, 14, 3);
+    g.generateTexture('shieldPowerup', 48, 58);
     g.clear();
 
     // Dos capas de estrellas para el parallax (lejanas y cercanas)
@@ -183,9 +196,12 @@ export default class GameScene extends Phaser.Scene {
   // -------------------------------------------------------------------
   createPlayer() {
     this.player = this.physics.add.image(GAME_WIDTH / 2, GAME_HEIGHT - 180, 'shipPlayer');
-    this.player.setDisplaySize(100, 105);
+    this.player.setDisplaySize(122, 128); // C2-C1R1: +22% visual.
     this.player.setCollideWorldBounds(true);     // No puede salir de la pantalla
-    this.player.body.setSize(this.player.width * 0.66, this.player.height * 0.72);            // Caja de colisión algo menor que el dibujo (más justo)
+    // Conservamos la zona de impacto anterior en pixeles visibles.
+    // Arcade Physics setSize recibe medidas de textura, no de display.
+    this.player.body.setSize((100 * 0.66) / this.player.scaleX,
+      (105 * 0.72) / this.player.scaleY);            // Caja de colisión algo menor que el dibujo (más justo)
     this.player.setDepth(10);
   }
 
@@ -214,22 +230,16 @@ export default class GameScene extends Phaser.Scene {
     // no haciendo desaparecer la nave. Ritmo: unas 3 pulsaciones/segundo.
     const protectedNow = this.time.now < this.invulnerableUntil;
     const pulse = protectedNow ? (0.5 + 0.5 * Math.sin(this.time.now * 0.019)) : 0;
-    this.shieldField.fillStyle(color, 0.07 + impact * 0.28 + pulse * 0.17);
-    this.shieldField.fillEllipse(0, 0, 114, 118);
-    this.shieldField.lineStyle(this.shield === 1 ? 5 : 3, color, 0.78);
-    this.shieldField.strokeEllipse(0, 0, 118, 122);
-    this.shieldField.lineStyle(12, color, 0.16);
-    this.shieldField.strokeEllipse(0, 0, 126, 130);
+    // Esfera translúcida: sin contorno circular permanente.
+    // Solo el impacto genera una onda visible sobre la membrana.
+    this.shieldField.fillStyle(color, 0.045 + impact * 0.32 + pulse * 0.16);
+    this.shieldField.fillEllipse(0, 0, 140, 148);
     if (impact > 0) {
-      // Onda expansiva: representa el punto de impacto sobre la membrana.
       const radiusFactor = 1 - impact;
-      this.shieldField.lineStyle(3, 0xffffff, impact * 0.75);
-      this.shieldField.strokeEllipse(0, 0, 55 + radiusFactor * 64, 60 + radiusFactor * 64);
-    }
-    if (impact > 0) {
-      // Destello blanco breve al recibir un proyectil enemigo.
-      this.shieldField.lineStyle(5, 0xffffff, impact * 0.85);
-      this.shieldField.strokeEllipse(0, 0, 119, 123);
+      this.shieldField.lineStyle(5, color, impact * 0.9);
+      this.shieldField.strokeEllipse(0, 0, 45 + radiusFactor * 105, 48 + radiusFactor * 108);
+      this.shieldField.lineStyle(2, 0xffffff, impact * 0.75);
+      this.shieldField.strokeEllipse(0, 0, 43 + radiusFactor * 105, 46 + radiusFactor * 108);
     }
   }
 
@@ -310,7 +320,7 @@ export default class GameScene extends Phaser.Scene {
     this.dragStart = null;
 
     this.input.on('pointerdown', (pointer) => {
-      if (this.isPausedByUser) return;
+      if (this.isPausedByUser || this.menuActive) return;
       if (this.isGameOver || this.isVictory) {
         this.advanceLevel();          // En fin de partida, tocar = reintentar
         return;
@@ -319,7 +329,7 @@ export default class GameScene extends Phaser.Scene {
     });
 
     this.input.on('pointermove', (pointer) => {
-      if (!this.dragStart || !pointer.isDown || this.isGameOver || this.isVictory || this.isPausedByUser || this.isRespawning) return;
+      if (!this.dragStart || !pointer.isDown || this.isGameOver || this.isVictory || this.isPausedByUser || this.menuActive || this.isRespawning) return;
       // Nueva posición = posición inicial de la nave + lo que se ha movido el dedo
       const x = this.dragStart.sx + (pointer.x - this.dragStart.px) * PLAYER.dragFactor;
       const y = this.dragStart.sy + (pointer.y - this.dragStart.py) * PLAYER.dragFactor;
@@ -335,7 +345,7 @@ export default class GameScene extends Phaser.Scene {
     this.input.on('pointerup', () => { this.dragStart = null; });
 
     // En PC, Espacio también reinicia tras el fin de partida
-    this.keys.SPACE.on('down', () => { if (this.isGameOver || this.isVictory) this.advanceLevel(); });
+    this.keys.SPACE.on('down', () => { if (this.isGameOver || (this.isVictory && this.victoryScreenReady)) this.advanceLevel(); });
   }
 
   // -------------------------------------------------------------------
@@ -594,37 +604,94 @@ export default class GameScene extends Phaser.Scene {
     boss.body.setVelocity(0, 0);
   }
 
+  // C2-B: primero despega la nave; SOLO despues aparece la victoria.
+  // No modifica la puntuacion, las vidas ni el criterio de final de nivel.
   victory() {
     if (this.isGameOver || this.isVictory) return;
     this.isVictory = true;
-    this.physics.pause();
-    // La puntuacion queda congelada durante la pantalla de victoria.
-    this.finalScore = this.score;
-    this.add.rectangle(0, 0, GAME_WIDTH, GAME_HEIGHT, 0x000000, 0.72).setOrigin(0).setDepth(40);
-    // Celebracion visible: destellos y texto animado, sin cambiar puntuacion.
-    for (let i=0; i<5; i++) this.time.delayedCall(i*130, () => {
-      this.explodeAt(110+i*125, GAME_HEIGHT/2-150, 25);
+    this.victoryScreenReady = false;
+    this.finalScore = this.score; // Fotografia inmutable de la puntuacion.
+    this.dragStart = null;
+
+    // Eliminar proyectiles sin alterar el pool ni contabilizar impactos.
+    this.playerBullets.children.each(b => { if (b.active) b.disableBody(true, true); });
+    this.enemyBullets.children.each(b => { if (b.active) b.disableBody(true, true); });
+    // Detener el combate. Las animaciones de Phaser siguen funcionando.
+    this.physics.world.pause();
+    this.player.body.setVelocity(0, 0);
+    this.player.setCollideWorldBounds(false);
+    this.shieldField.setVisible(false);
+    this.pauseButton.setVisible(false);
+    this.tweens.killTweensOf(this.mercuryBackground);
+
+    // El brillo de los motores acompana a la nave mientras sale.
+    if (this.engineTrail) {
+      this.engineTrail.emitting = true;
+      this.engineTrail.setDepth(12);
+    }
+    this.tweens.add({
+      targets: this.player,
+      y: -this.player.displayHeight,
+      duration: 1250,
+      ease: 'Cubic.In',
+      onComplete: () => {
+        if (this.engineTrail) this.engineTrail.emitting = false;
+        this.player.setVisible(false);
+        this.showVictoryScreen();
+      }
     });
-    const title = this.add.text(GAME_WIDTH/2, GAME_HEIGHT/2-95, 'NIVELL SUPERAT!',
-      {fontFamily:'Arial',fontSize:'52px',color:'#7fffc2',fontStyle:'bold'})
-      .setOrigin(0.5).setDepth(45).setScale(0.35);
+  }
+
+  // Pantalla con el mismo estilo redondeado del HUD y los menus de pausa.
+  showVictoryScreen() {
+    if (!this.isVictory || this.victoryScreenReady) return;
+    this.add.rectangle(GAME_WIDTH / 2, GAME_HEIGHT / 2,
+      GAME_WIDTH, GAME_HEIGHT, 0x03111c, 0.72).setDepth(40);
+    const panel = this.add.graphics().setDepth(41);
+    panel.fillStyle(0x082638, 0.97).fillRoundedRect(58, 395, 604, 465, 34);
+    panel.lineStyle(3, 0x68f0d1, 0.95).strokeRoundedRect(58, 395, 604, 465, 34);
+
+    // Destellos breves sobre el panel, sin efectos permanentes costosos.
+    for (let i = 0; i < 5; i++) {
+      this.time.delayedCall(i * 120, () =>
+        this.explodeAt(130 + i * 115, 450, 15));
+    }
+    const title = this.add.text(GAME_WIDTH / 2, 500, 'NIVELL SUPERAT!',
+      {fontFamily:'Arial',fontSize:'49px',color:'#a6ffdf',fontStyle:'bold'})
+      .setOrigin(0.5).setDepth(45).setScale(0.55);
     this.tweens.add({targets:title,scale:1,duration:550,ease:'Back.Out'});
-    this.add.text(GAME_WIDTH/2,GAME_HEIGHT/2+5,
-      `Nivell: ${this.finalScore-this.levelStartScore}   Total: ${this.finalScore}`,
-      {fontFamily:'Arial',fontSize:'29px',color:'#ffffff'}).setOrigin(0.5).setDepth(45);
-    // Boton tactil visible. El controlador general de pointerdown sigue funcionando.
-    const button = this.add.rectangle(GAME_WIDTH/2, GAME_HEIGHT/2+120, 360, 72, 0x126b77, 0.95)
-      .setStrokeStyle(3, 0x7fffc2).setDepth(45).setInteractive({useHandCursor:true});
-    this.add.text(GAME_WIDTH/2, GAME_HEIGHT/2+120,
-      this.levelNumber < 4 ? 'SEGÜENT NIVELL' : 'TORNAR A COMENÇAR',
-      {fontFamily:'Arial',fontSize:'29px',fontStyle:'bold',color:'#ffffff'})
+    this.add.text(GAME_WIDTH / 2, 595,
+      `PUNTS DEL NIVELL: ${this.finalScore - this.levelStartScore}`,
+      {fontFamily:'Arial',fontSize:'27px',color:'#ffffff'})
+      .setOrigin(0.5).setDepth(45);
+    this.add.text(GAME_WIDTH / 2, 650,
+      `TOTAL ACUMULAT: ${this.finalScore}`,
+      {fontFamily:'Arial',fontSize:'30px',color:'#ffffff',fontStyle:'bold'})
+      .setOrigin(0.5).setDepth(45);
+
+    const x=GAME_WIDTH/2,y=760,w=430,h=76;
+    const button=this.add.graphics().setDepth(45);
+    button.fillStyle(0x126b77,0.98).fillRoundedRect(x-w/2,y-h/2,w,h,22);
+    button.lineStyle(2,0x7fffc2,1).strokeRoundedRect(x-w/2,y-h/2,w,h,22);
+    this.add.text(x,y,this.levelNumber < 4 ? 'SEGÜENT NIVELL' : 'TORNAR A COMENÇAR',
+      {fontFamily:'Arial',fontSize:'29px',color:'#ffffff',fontStyle:'bold'})
       .setOrigin(0.5).setDepth(46);
-    this.tweens.add({targets:button,alpha:0.65,duration:550,yoyo:true,repeat:-1});
+    const hit=this.add.zone(x,y,w,h).setDepth(47).setInteractive({useHandCursor:true});
+    hit.on('pointerdown',(pointer,lx,ly,event)=>{
+      event.stopPropagation();
+      if (this.victoryScreenReady) this.advanceLevel();
+    });
+    this.victoryScreenReady=true;
   }
 
   advanceLevel() {
-    const next = this.isVictory ? (this.levelNumber < 4 ? this.levelNumber + 1 : 1) : this.levelNumber;
-    this.scene.restart({ level: next,
+    // Al terminar Mercurio, volver al menu principal sin iniciar otra partida.
+    if (this.isVictory && this.levelNumber >= 4) {
+      this.scene.start('MenuScene');
+      return;
+    }
+    const next = this.isVictory ? this.levelNumber + 1 : this.levelNumber;
+    this.scene.restart({ level: next, skipMenu: true,
       score: this.isVictory && next !== 1 ? (this.finalScore ?? this.score) : 0,
       lives: this.isVictory && next !== 1 ? this.lives : PLAYER.lives,
       debug: this.debugRun });
@@ -656,8 +723,12 @@ export default class GameScene extends Phaser.Scene {
     // Al reutilizar un enemigo hay que restablecer TODAS sus propiedades.
     e.enableBody(true, x, -60, true, true);
     e.setTexture(spec.texture);
-    e.setDisplaySize(spec.width, spec.height);
-    e.body.setSize(e.width * 0.60, e.height * 0.60);
+    // Agrandar la nave sin agrandar su zona vulnerable.
+    const visualScale = kind === 'heavy' ? 1.10 : 1.17;
+    e.setDisplaySize(spec.width * visualScale, spec.height * visualScale);
+    // La caja visible conserva las dimensiones originales anteriores.
+    e.body.setSize((spec.width * 0.60) / e.scaleX,
+      (spec.height * 0.60) / e.scaleY);
     e.clearTint();
     e.setData('kind', kind);
     e.setData('hp', spec.hp);
@@ -824,8 +895,8 @@ export default class GameScene extends Phaser.Scene {
     this.bgNear.tilePositionY -= 0.18 * delta;
 
     // Apaga la estela cuando la nave desaparece por una explosion.
-    if (this.engineTrail) this.engineTrail.emitting = !this.isRespawning && !this.isGameOver;
-    if (this.isGameOver || this.isVictory || this.isPausedByUser) return;
+    if (this.engineTrail && !this.isVictory) this.engineTrail.emitting = !this.isRespawning && !this.isGameOver;
+    if (this.isGameOver || this.isVictory || this.isPausedByUser || this.menuActive) return;
     // Actualizacion visual, independiente de los disparos y las oleadas.
     const progress = Phaser.Math.Clamp((time - this.levelStartedAt) /
       (this.level.duration * 1000), 0, 1);

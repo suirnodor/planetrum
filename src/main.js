@@ -6,6 +6,7 @@ import Phaser from 'phaser';
 import './style.css';
 import { GAME_WIDTH, GAME_HEIGHT } from './config/gameConfig.js';
 import GameScene from './scenes/GameScene.js';
+import MenuScene from './scenes/MenuScene.js';
 
 const config = {
   type: Phaser.AUTO,            // WebGL si está disponible; si no, Canvas
@@ -21,7 +22,7 @@ const config = {
     default: 'arcade',          // Física simple y rápida, ideal para shooters
     arcade: { debug: false }    // true = dibuja las cajas de colisión (útil para depurar)
   },
-  scene: [GameScene]
+  scene: [MenuScene, GameScene]
 };
 
 new Phaser.Game(config);
